@@ -1,0 +1,43 @@
+version: "3.9"
+
+services:
+  # 1. 사이드카: Cloud SQL Auth Proxy (배달원)
+  cloud-sql-proxy:
+    image: gcr.io/cloudsql-docker/gce-proxy:1.33.2
+    container_name: cloud_sql_proxy
+    # 아래 명령어가 핵심입니다!
+    command: >
+      /cloud_sql_proxy
+      -instances=cogent-point-480114-t7:us-central1:aaaa1234=tcp:0.0.0.0:3306
+      -credential_file=/secrets/credentials.json
+    volumes:
+      # 아까 다운받은 키 파일을 컨테이너 안에 넣어줍니다.
+      - ./credentials.json:/secrets/credentials.json:ro
+    ports:
+      - "3307:3306" # 로컬 테스트용 (선택)
+    restart: always
+
+  fastapi:
+    container_name: fastapi
+    build: 
+      context: ./fastapi_app
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./fastapi_app:/app
+      - ./fastapi_app/app/ML:/app/ML
+    restart: always
+    environment:
+      # DB 연결
+      DATABASE_URL: "mysql+aiomysql://app_user:PolitiSearch_1@cloud-sql-proxy:3306/PolitiSearch"
+      # VM 1의 [내부 IP]를 입력하세요
+      ELASTICSEARCH_URL: "http://10.128.0.7:9200"
+    networks:
+      - default
+
+
+networks:
+  default:
+
+

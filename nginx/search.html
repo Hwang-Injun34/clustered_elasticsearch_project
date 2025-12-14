@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PolitiSearch - 국회 회의록 검색</title>
+<style>
+body { font-family: Arial, sans-serif; margin:0; padding:0; background:#f9fafb; color:#1f2937; }
+.container { max-width:1200px; margin:0 auto; padding:20px; }
+h1,h2,h3 { color:#1d4ed8; margin:0; }
+a { text-decoration:none; color:#3b82f6; }
+a:hover { text-decoration:underline; }
+button { cursor:pointer; }
+
+#searchPage { display:block; }
+.search-box { display:flex; margin-bottom:20px; }
+.search-box input { flex:1; padding:10px; font-size:16px; border-radius:999px; border:1px solid #d1d5db; outline:none; }
+.search-box button { padding:10px 15px; margin-left:10px; border:none; background:#3b82f6; color:white; border-radius:999px; }
+.search-box button:disabled { background:#9ca3af; cursor:not-allowed; }
+.results .result-item { padding:15px; margin-bottom:15px; border:1px solid #e5e7eb; border-radius:8px; background:white; transition:all 0.2s; }
+.results .result-item:hover { box-shadow:0 4px 12px rgba(0,0,0,0.1); }
+.result-meta { font-size:12px; color:#6b7280; margin-bottom:5px; }
+.highlight { background:#fef3c7; }
+.keywords span { background:#f3f4f6; color:#374151; padding:2px 6px; margin-right:5px; border-radius:4px; font-size:12px; }
+
+#detailPage { display:none; }
+.detail-container { display:flex; gap:20px; }
+.segments { width:50%; height:500px; overflow-y:auto; background:white; padding:15px; border-radius:8px; border:1px solid #d1d5db; }
+.segment { padding:10px; margin-bottom:10px; border-radius:6px; }
+.segment.highlight { background:#fef3c7; border:1px solid #fbbf24; box-shadow:0 2px 6px rgba(0,0,0,0.1); }
+.pdf-viewer { width:50%; height:500px; border:1px solid #d1d5db; border-radius:8px; }
+.error-msg { color:red; font-weight:bold; margin-top:10px; }
+.loading-msg { color:#2563eb; margin-top:10px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>PolitiSearch</h1>
+
+  <!-- 검색 페이지 -->
+  <div id="searchPage">
+    <p>국회 회의록 하이브리드 검색 시스템</p>
+    <div class="search-box">
+      <input type="text" id="searchInput" placeholder="검색어를 입력하세요...">
+      <button id="searchBtn" onclick="search()">검색</button>
+    </div>
+    <div class="loading-msg" id="searchLoading" style="display:none;">검색 중입니다...</div>
+    <div class="error-msg" id="searchError" style="display:none;"></div>
+    <div class="results" id="results"></div>
+  </div>
+
+  <!-- 상세 페이지 -->
+  <div id="detailPage">
+    <p><a href="#" onclick="goBack()">← 검색 결과로 돌아가기</a></p>
+    <div class="detail-container">
+      <div class="segments" id="segments"></div>
+      <iframe class="pdf-viewer" id="pdfViewer" src="" title="PDF 미리보기"></iframe>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const BASE_URL = ""; // Nginx 프록시를 통해 동일 도메인 사용
+const API_VERSION = "/api/v1";
+
+async function search() {
+  const input = document.getElementById('searchInput').value.trim();
+  if(!input) return alert("검색어를 입력하세요.");
+
+  document.getElementById('results').innerHTML='';
+  document.getElementById('searchLoading').style.display='block';
+  document.getElementById('searchError').style.display='none';
+
+  try {
+    const params = new URLSearchParams({q: input, limit:20}).toString();
+    const res = await fetch(`${BASE_URL}${API_VERSION}/search?${params}`);
+    if(!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    const resultsDiv = document.getElementById('results');
+    if(data.total === 0){
+      resultsDiv.innerHTML = "<p>검색 결과가 없습니다.</p>";
+      return;
+    }
+
+    data.results.forEach(item=>{
+      const div = document.createElement('div');
+      div.className='result-item';
+      div.innerHTML = `
+        <h3>${item.title}</h3>
+        <div class="result-meta">위원회: ${item.committee_name} | 날짜: ${item.conf_date} | 발언자: ${item.speaker}</div>
+        <p class="highlight">${item.highlight}</p>
+        <div class="keywords">${item.keywords ? item.keywords.map(k=>`<span>${k}</span>`).join('') : ''}</div>
+      `;
+      div.onclick = ()=>showDetail(item.doc_id, item.segment_id || null);
+      resultsDiv.appendChild(div);
+    });
+
+  } catch(err){
+    document.getElementById('searchError').innerText = "검색 중 오류 발생: " + err.message;
+    document.getElementById('searchError').style.display='block';
+  } finally {
+    document.getElementById('searchLoading').style.display='none';
+  }
+}
+
+async function showDetail(docId, initialSegmentId=null){
+  document.getElementById('searchPage').style.display='none';
+  document.getElementById('detailPage').style.display='block';
+
+  const segmentsDiv = document.getElementById('segments');
+  segmentsDiv.innerHTML='';
+  document.getElementById('pdfViewer').src='';
+
+  try{
+    const docRes = await fetch(`${BASE_URL}${API_VERSION}/documents/${docId}`);
+    if(!docRes.ok) throw new Error(`HTTP ${docRes.status}`);
+    const docData = await docRes.json();
+
+    let segId = initialSegmentId;
+    if(!segId && docData.segments.length>0){
+      segId = docData.segments[0].id;
+    }
+
+    let segData = null;
+    if(segId){
+      const segRes = await fetch(`${BASE_URL}${API_VERSION}/segments/${segId}`);
+      if(segRes.ok) segData = await segRes.json();
+    }
+
+    docData.segments.forEach(seg=>{
+      const segDiv = document.createElement('div');
+      segDiv.className='segment'+(seg.id===segId?' highlight':'');
+      segDiv.id=seg.id;
+      segDiv.innerHTML=`<div><strong>${seg.speaker_role} ${seg.speaker_name}</strong> | Page ${seg.page_number}</div><p>${seg.original_text}</p>`;
+      segmentsDiv.appendChild(segDiv);
+    });
+
+    if(segId){
+      const el = document.getElementById(segId);
+      if(el){
+        el.scrollIntoView({behavior:'smooth', block:'start'});
+        setTimeout(()=>el.classList.remove('highlight'),5000);
+      }
+    }
+
+    const pdfUrl = `${BASE_URL}${API_VERSION}/documents/${docId}/pdf`;
+    const initialPage = segData?.page_number || 1;
+    document.getElementById('pdfViewer').src = pdfUrl + '#page=' + initialPage;
+
+  } catch(err){
+    segmentsDiv.innerHTML = `<p class="error-msg">문서 로드 중 오류 발생: ${err.message}</p>`;
+  }
+}
+
+function goBack(){
+  document.getElementById('searchPage').style.display='block';
+  document.getElementById('detailPage').style.display='none';
+}
+</script>
+</body>
+</html>

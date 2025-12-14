@@ -1,0 +1,29 @@
+# ML 모델 제외
+app/ML/
+**/*.safetensors
+**/*.pt
+**/*.bin
+
+# 캐시 & 임시파일
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Git
+.git/
+.gitignore
+
+# Python 가상환경
+venv/
+env/
+
+# macOS trash
+.DS_Store
+
+# 테스트 파일
+tests/
+
+# IDE/Editor
+.vscode/
+.idea/
